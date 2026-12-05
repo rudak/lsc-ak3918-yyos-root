@@ -4,7 +4,10 @@ Root an Anyka **AK3918AV130** YYOS/TuyaOS camera with **only an SD card**.
 No CH341A, no soldering, no case opening, no UART needed for the root itself.
 
 You get: root telnet over LAN, a working static BusyBox (telnetd/nc/wget/httpd),
-local **RTSP + ONVIF**, **PTZ over Tuya LAN**, and a **kill-switch for all cloud/WAN**.
+local **RTSP + ONVIF**, **PTZ over Tuya LAN *and* ONVIF** (the latter via a `yy_cam`
+binary patch), a fix for the **16-char-password boot-loop**, and a
+**kill-switch for all cloud/WAN** — enough to run the camera fully locally in an NVR
+like Frigate with **no app and no cloud account**.
 
 <img src="img/lsc-3225722.png" alt="LSC Smart Connect Smart Rotatable Camera 2K" width="420">
 
@@ -12,6 +15,39 @@ local **RTSP + ONVIF**, **PTZ over Tuya LAN**, and a **kill-switch for all cloud
 Action art. no. **LSC 3225722**. SoC Anyka AK3918AV130_B, YYOS = TuyaOS 6.3.0,
 Linux 4.4.302 (ARM926EJ-S / ARMv5TEJ), BusyBox rootfs, SPI-NOR boot.
 Other AK3918 YYOS cams very likely behave the same.
+
+## What we got working — and under what conditions
+
+Everything below was achieved on the unit above, driven **100 % locally** (no Tuya
+app, no cloud account, WAN can be fully blocked). "Patched" items need a few byte
+patches to `/appfs/bin/yy_cam` (see `docs/ONVIF-PTZ.md` / `tools/patch_all.py`); the
+rest are stock.
+
+| Capability | Status | How / conditions |
+|---|---|---|
+| Root shell | ✅ stock | SD-card `hack.sh` → `telnetd`, root over LAN (see Mechanism) |
+| Boot-loop recovery | ✅ stock | Factory 16-char RTSP/ONVIF password overflows `yy_cam` → set it **≤ 15 chars** (`docs/BOOTLOOP-RECOVERY.md`) |
+| RTSP | ✅ stock | `rtsp://<IP>:8554/stream0` H.264 ~2K + G711; `/stream1` sub-stream. Enable via DP 237 |
+| ONVIF (device/media/profiles) | ✅ patched | Stock local-IP getter reads an empty station config → patch it to `yy_net_get_ip("wlan0")` so profiles/URIs resolve |
+| ONVIF PTZ pan + tilt | ✅ patched | Stock handlers are stubs; rewritten to drive the motor. Fixes 2 vendor bugs (IP getter; `parse_PTZSpeed` read "x" twice → tilt was dead). Works in Frigate |
+| PTZ over Tuya LAN | ✅ stock | DP 119 (dir "0"–"7") + DP 116 stop, no patch needed |
+| Zoom | ❌ n/a | **No zoom motor** (fixed focus). ONVIF still advertises zoom spaces → inert buttons; optional patch to hide them |
+| Stop the blinking status LED | ✅ stock | It blinks because there's no cloud. Disable DP 101 (`basic_indicator`) over Tuya LAN 3.5 (`tools/tuya-dp.py`); persists. LED = GPIO 56 |
+| Clock / timestamp | ⚠️ workaround | No RTC battery + no NTP client in busybox → resets to **1970** each boot. Push time from a LAN host (`tools/cam_timesync.py`, cron) |
+| Audio | ⚠️ partial | Mic → stream = G711/PCMU (listen OK; can't mux to MP4 → re-encode AAC in the NVR). Two-way talk is Tuya-P2P only |
+| Cut cloud/WAN, keep LAN | ✅ stock | `tools/local_only.sh` (blackhole routes) |
+| Fully-local NVR (Frigate) | ✅ | RTSP + ONVIF + PTZ, no app/cloud |
+
+**Caveats / conditions to be honest about:**
+- Tested on **one** unit (LSC 3225722, AK3918AV130_B, TuyaOS 6.3.0). Other builds
+  behave similarly but **every binary address/offset is build-specific** — re-derive
+  them by byte-search, don't trust the literals (`docs/REVERSE-ENGINEERING.md`).
+- The binary patches target the pristine `yy_cam` md5 `c77fdbe0…`; the patched result
+  is md5 `cb0d5b0e…`. Keep backups; a bad patch just means restoring the SD copy.
+- `local_key`/`device_id` for Tuya-LAN DPs are extracted **offline** from the device
+  (`docs/BOOTLOOP-RECOVERY.md` §4) — no cloud login required.
+- Don't run the stock `yy_cam` with no network (it wipes the Tuya WiFi record); keep
+  your own WiFi up via the harness.
 
 ## TL;DR
 
