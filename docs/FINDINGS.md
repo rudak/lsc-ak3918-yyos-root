@@ -95,3 +95,15 @@
   shell *without* `yy_cam` (self WiFi bring-up via GPIO 10 active-low + `atbm6132c` +
   `wpa_supplicant`), and offline `device_id`/`local_key` extraction by decrypting
   `tuya_user.db`.
+
+## Additional firmware RE (drivers + RTSP + OTA)
+- **Driver ioctls** extracted from the `.ko` (PTZ motor `/dev/tymotor`, VENC, NPU, and the
+  classification of the rest) → **[`DRIVER-IOCTLS.md`](DRIVER-IOCTLS.md)**. All modules
+  share `vermagic=4.4.302-cip94 mod_unload ARMv5`; disassemble with
+  `arm-linux-gnueabi-objdump` (the distro `objdump` cannot decode these ARM objects).
+- **RTSP `do_command` pre-auth overflow**, **forgeable OTA integrity** (no asymmetric
+  signature; key not reproduced) and the **`system()` inventory** →
+  **[`SECURITY-NOTES.md`](SECURITY-NOTES.md)**. Note the RTSP service is on port **8554**
+  on this unit.
+- Decompiler dumps (`yy_cam`/`yy_upgrade` renamed, `librtsp_server`, per-`.ko` `.dis`)
+  stay out of the repo (large binaries); only the synthesised notes are committed.
