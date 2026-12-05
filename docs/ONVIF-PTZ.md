@@ -113,6 +113,28 @@ non-zero `PanTilt x`/`y` for ~3 s, then `Stop`.
 
 ---
 
+## Frigate autotracking: NOT supported by this firmware
+
+Manual ONVIF PTZ works, but **Frigate's object autotracking does not** — only
+`ContinuousMove`/`Stop` are wired to the motor. Probed over ONVIF on the patched unit:
+
+- `GetStatus` → Position always `0.0/0.0`, `MoveStatus` always `IDLE` **even mid-move**
+  (a stub returning constants — no real position/feedback).
+- `RelativeMove` and `AbsoluteMove` → **HTTP 400** (not implemented).
+- `GetPresets` → none; `GotoHomePosition` → 200 but no-op (so `return_preset` is moot).
+- `GetNodes` still advertises Absolute/Relative/Zoom spaces (because `node+4=0xff`),
+  which can mislead a client into trying moves that silently fault.
+
+Autotracking needs to know where the camera points and when a move finishes — via
+absolute positioning or calibration that reads `GetStatus`. Neither works here, so
+calibration can't complete and tracking can't close its loop. Keep
+`autotracking.enabled: false` and use manual PTZ.
+
+It is *theoretically* fixable (the motor counts steps: `yy_ptz_motor_get_pos`
+@`0x270fa0`, and `param.conf` has `ptz_pan_step_home/step_max`), by wiring `GetStatus`
+to the real position and implementing `AbsoluteMove`/`RelativeMove` as step moves —
+but that's a much larger job than the ContinuousMove patch and risks the working PTZ.
+
 ## Hiding the (useless) zoom buttons — optional, not applied
 
 No zoom motor exists, but ONVIF still advertises zoom spaces, so clients show inert
