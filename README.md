@@ -29,7 +29,7 @@ rest are stock.
 | Boot-loop recovery | ✅ stock | Factory 16-char RTSP/ONVIF password overflows `yy_cam` → set it **≤ 15 chars** (`docs/BOOTLOOP-RECOVERY.md`) |
 | RTSP | ✅ stock | `rtsp://<IP>:8554/stream0` H.264 ~2K + G711; `/stream1` sub-stream. Enable via DP 237 |
 | ONVIF (device/media/profiles) | ✅ patched | Stock local-IP getter reads an empty station config → patch it to `yy_net_get_ip("wlan0")` so profiles/URIs resolve |
-| ONVIF PTZ pan + tilt | ✅ patched | Stock handlers are stubs; rewritten to drive the motor. Fixes 2 vendor bugs (IP getter; `parse_PTZSpeed` read "x" twice → tilt was dead). Works in Frigate |
+| ONVIF PTZ pan + tilt | ✅ patched | Stock handlers are stubs; rewritten to drive the motor. Fixes 2 vendor bugs (IP getter; `parse_PTZSpeed` read "x" twice → tilt was dead) — see [**Why ONVIF tilt is broken**](#why-onvif-tilt-doesnt-work-on-stock-firmware). Works in Frigate |
 | PTZ over Tuya LAN | ✅ stock | DP 119 (dir "0"–"7") + DP 116 stop, no patch needed |
 | Zoom | ❌ n/a | **No zoom motor** (fixed focus). ONVIF still advertises zoom spaces → inert buttons; optional patch to hide them |
 | Stop the blinking status LED | ✅ stock | It blinks because there's no cloud. Disable DP 101 (`basic_indicator`) over Tuya LAN 3.5 (`tools/tuya-dp.py`); persists. LED = GPIO 56 |
@@ -132,6 +132,37 @@ reference) — in case it helps someone one day.
 RTSP/ONVIF password is **exactly 16 chars** (a `strcpy` overflow crashes `yy_cam`);
 the fix is a **≤ 15-char password**. See `docs/BOOTLOOP-RECOVERY.md` for the root
 cause, a stable shell *without* `yy_cam`, and offline `device_id`/`local_key` extraction.
+
+## Why ONVIF **tilt** doesn't work on stock firmware
+
+Pan working while **tilt stays dead** is the classic symptom. On stock `yy_cam` the
+ONVIF PTZ path is broken at several levels; even after wiring the handlers up, one
+vendor bug makes tilt *mathematically impossible*:
+
+1. **Stub handlers.** `onvif_ContinuousMove` / `onvif_PTZ_Stop` only log
+   (`todo : add continuous move code...`) and never reach the motor
+   (`yy_ptz_set_move_onoff` → `ioctl(/dev/tymotor)`).
+2. **Broken description.** `yy_onvif_manager_get_local_ip` reads an empty *station*
+   config → "Invalid IPv4 Address" → the PTZ configuration is never attached to the
+   profile, so clients grey out the whole PTZ pad.
+3. **The tilt-killer: a copy-paste in `parse_PTZSpeed`.** The parser calls the XML
+   attribute getter for the **`x`** attribute **twice** and stores it into *both*
+   `velX` and `velY`. The `y` attribute is silently ignored, so `velY` always equals
+   `velX` — **pan moves, tilt never does**.
+4. **Velocity ranges left at `0.0`.** The PTZ node advertises `[0,0]` on the axes, so
+   a `ContinuousMove` with any speed is rejected (`-27 "Invalid Postion"`); the `y`
+   literal slot also points at the `"Zoom"` string instead of `"y"`.
+
+The fix (`tools/patch_all.py`, detailed in `docs/ONVIF-PTZ.md`) rewrites the two
+handlers to drive the motor, points the IP getter at `yy_net_get_ip("wlan0")`,
+repoints the velocity attribute to `"y"` and fixes the `velY` load offset
+(**group 4** — the actual tilt fix), sets the pan/tilt ranges to `[-1,+1]` via a code
+cave (**group 5**), and maps `velX`/`velY` signs to the 8 Tuya directions
+(**groups 6–7**). There is **no zoom motor** (fixed focus), so zoom stays cosmetic.
+
+> Quick check of a deployed binary (see `docs/ONVIF-PTZ.md` for exact bytes): if
+> `yy_cam` at file offset `0x2379b4` is **not** `6c 10 9f e5`, the `parse_PTZSpeed`
+> fix (group 4) is missing → tilt-only moves will do nothing while pan still works.
 
 ## Revert / recovery
 
